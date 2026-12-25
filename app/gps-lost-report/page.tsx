@@ -11,7 +11,7 @@ import { Download, RefreshCw, Search, Phone } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 
-type Level = "lost" | "ok" | "no_time" | "cancelled"
+type Level = "lost" | "ok" | "no_time" | "cancelled" | "moved"
 interface Row {
   plate_key: string
   plate: string
@@ -27,6 +27,7 @@ interface Row {
   lost_minutes: number | null
   lost_text: string | null
   level: Level
+  besttech: { vehicle_no: string; gps_at: string | null; lost_minutes: number | null } | null
   ticket: { status: string; problem: string | null; comment: string | null; received: string | null; appointment: string | null } | null
 }
 interface Report {
@@ -34,10 +35,11 @@ interface Report {
   generated_at: string
   min_hours: number
   atms: { date: string | null; rows: number; fallback: boolean }
-  counts: { devices: number; lost: number; lost_working: number; no_time: number; ok: number; cancelled: number; no_atms: number; lost_with_ticket: number }
+  besttech?: { checked: boolean; at: string | null; vehicles: number }
+  counts: { devices: number; lost: number; lost_working: number; no_time: number; ok: number; cancelled: number; moved: number; no_atms: number; lost_with_ticket: number }
   rows: Row[]
 }
-type View = "lost" | "lost_working" | "no_time" | "cancelled" | "all"
+type View = "lost" | "lost_working" | "no_time" | "moved" | "cancelled" | "all"
 
 const PAGE = 50
 const todayBkk = () => new Date(Date.now() + 7 * 3_600_000).toISOString().slice(0, 10)
@@ -59,7 +61,7 @@ const fmtDay = (day: string | null) => (day ? `${day.slice(8, 10)}/${day.slice(5
 
 /** Warmer the longer it has been silent. */
 function lostTone(r: Row) {
-  if (r.level === "no_time" || r.level === "cancelled") return "bg-zinc-100 text-zinc-500"
+  if (r.level === "no_time" || r.level === "cancelled" || r.level === "moved") return "bg-zinc-100 text-zinc-500"
   if (r.level === "ok") return "text-muted-foreground"
   const m = r.lost_minutes ?? 0
   if (m >= 3 * 1440) return "bg-red-100 text-red-800"
@@ -112,6 +114,7 @@ export default function GpsLostReportPage() {
       if (view === "lost_working" && !(r.level === "lost" && r.atms_status?.working)) return false
       if (view === "no_time" && r.level !== "no_time") return false
       if (view === "cancelled" && r.level !== "cancelled") return false
+      if (view === "moved" && r.level !== "moved") return false
       if (fleet && r.fleet !== fleet) return false
       if (!needle) return true
       return [r.plate, r.truck_code, r.driver?.name, r.driver?.code, r.plant, r.device_code].some((v) => v?.toLowerCase().includes(needle))
@@ -126,6 +129,7 @@ export default function GpsLostReportPage() {
     { key: "lost", label: `GPS หาย ≥${report?.min_hours ?? minHours} ชม.`, value: c?.lost, tone: "text-red-700" },
     { key: "lost_working", label: "หายขณะลงวิ่งงาน", value: c?.lost_working, tone: "text-orange-700" },
     { key: "no_time", label: "ไม่มีเวลาสัญญาณ", value: c?.no_time, tone: "text-zinc-700" },
+    { key: "moved", label: "ย้ายไป Besttech", value: c?.moved, tone: "text-blue-700" },
     { key: "cancelled", label: "แจ้งยกเลิก/ระงับ", value: c?.cancelled, tone: "text-zinc-500" },
     { key: "all", label: "กล่องทั้งหมด", value: c?.devices, tone: "text-foreground" },
   ]
@@ -174,6 +178,12 @@ export default function GpsLostReportPage() {
           >
             ATMS {report.atms.rows ? `${fmtDay(report.atms.date)} · ${report.atms.rows} แถว` : "ไม่มีข้อมูล"}
           </span>
+          <span
+            className={`rounded-full border px-2.5 py-1 ${report.besttech?.checked ? "bg-background" : "border-amber-300 bg-amber-50 text-amber-800"}`}
+            title={report.besttech?.checked ? undefined : "รอบนี้ไม่ได้เช็ก Besttech (ช่วง 09:00–10:00 หรือ Besttech ไม่ตอบ) รถที่ย้ายไป Besttech จะยังนับเป็นหาย"}
+          >
+            Besttech {report.besttech?.checked ? `${fmtTime(report.besttech?.at)} · ${report.besttech?.vehicles} คัน` : "ไม่ได้เช็ก"}
+          </span>
           {c && c.no_atms > 0 && (
             <span className="rounded-full border bg-background px-2.5 py-1 text-muted-foreground" title="กล่องที่ไม่พบทะเบียนใน ATMS วันนั้น">
               ไม่พบใน ATMS {c.no_atms}
@@ -192,7 +202,7 @@ export default function GpsLostReportPage() {
       )}
 
       {/* Tiles = filters */}
-      <div className="grid grid-cols-2 gap-3 md:grid-cols-5">
+      <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
         {tiles.map((t) => (
           <button
             key={t.key}
@@ -301,7 +311,14 @@ export default function GpsLostReportPage() {
                     <span className="text-muted-foreground">—</span>
                   )}
                 </td>
-                <td className="px-3 py-2 tabular-nums">{fmtTime(r.gps_active_at)}</td>
+                <td className="px-3 py-2 tabular-nums">
+                  <div>{fmtTime(r.gps_active_at)}</div>
+                  {r.besttech && (
+                    <div className={`text-xs ${r.level === "moved" ? "text-blue-700" : "text-muted-foreground"}`} title={r.besttech.vehicle_no}>
+                      BT {fmtTime(r.besttech.gps_at)}
+                    </div>
+                  )}
+                </td>
                 <td className="px-3 py-2">
                   <span title={r.lost_text ?? undefined} className={`inline-block whitespace-nowrap rounded px-1.5 py-0.5 text-xs tabular-nums ${lostTone(r)}`}>{shortLost(r.lost_minutes)}</span>
                 </td>
