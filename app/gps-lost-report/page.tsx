@@ -2,12 +2,13 @@
 
 /*
  * GPS Lost Report — which Terminus GPS boxes are silent right now, and who to call.
- * Data: mena-backend-services GET /api/v1/safety/gps-lost (via /api/gps-lost, key stays on the server).
+ * Data: mena-backend-services GET /api/v1/safety/gps-lost (via /api/gps-lost). The user logs in with their own
+ * TMS account first (admin/manager/planner/dispatch/viewer); tokens sit in httpOnly cookies on this site.
  * Was a Jenkins job that only produced an Excel file; Jenkins was shut down 22/11/2026.
- * Layout: toolbar → 4 tiles (each also a filter) → one paged table, no sideways scroll; Excel beside the toolbar.
+ * Layout: login card until signed in → toolbar → tiles (each also a filter) → one paged table, no sideways scroll; Excel beside the toolbar.
  */
 import { useCallback, useEffect, useMemo, useState } from "react"
-import { Download, RefreshCw, Search, Phone } from "lucide-react"
+import { Download, Lock, LogOut, RefreshCw, Search, Phone } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 
@@ -69,7 +70,9 @@ function lostTone(r: Row) {
   return "bg-amber-100 text-amber-800"
 }
 
-export default function GpsLostReportPage() {
+interface User { username: string; name: string | null; roles: string[] }
+
+function ReportView({ user, onSignedOut }: { user: User; onSignedOut: (why?: string) => void }) {
   const [date, setDate] = useState(todayBkk)
   const [minHours, setMinHours] = useState("2")
   const [report, setReport] = useState<Report | null>(null)
@@ -88,6 +91,7 @@ export default function GpsLostReportPage() {
     try {
       const res = await fetch(`/api/gps-lost?${query}`, { cache: "no-store" })
       const body = await res.json().catch(() => null)
+      if (res.status === 401) return onSignedOut(body?.error?.message)
       if (!res.ok) throw new Error(body?.error?.message ?? body?.message ?? `HTTP ${res.status}`)
       setReport(body as Report)
       setPage(0)
@@ -96,13 +100,12 @@ export default function GpsLostReportPage() {
     } finally {
       setLoading(false)
     }
-  }, [query])
+  }, [query, onSignedOut])
 
-  useEffect(() => {
-    load()
-    // first load only; later loads come from the button
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
+  const signOut = async () => {
+    await fetch("/api/auth/logout", { method: "POST" }).catch(() => null)
+    onSignedOut()
+  }
 
   const fleets = useMemo(() => [...new Set((report?.rows ?? []).map((r) => r.fleet).filter((f): f is string => !!f))].sort(), [report])
 
@@ -155,7 +158,7 @@ export default function GpsLostReportPage() {
         </label>
         <Button onClick={load} disabled={loading} className="h-9">
           <RefreshCw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} />
-          {loading ? "กำลังโหลด…" : "ดูรายงาน"}
+          {loading ? "กำลังโหลด…" : "สร้างรายงาน"}
         </Button>
         <Button asChild variant="outline" className="h-9 bg-background" disabled={!report}>
           <a href={`/api/gps-lost/xlsx?${query}`}>
@@ -163,6 +166,14 @@ export default function GpsLostReportPage() {
             Excel
           </a>
         </Button>
+        <div className="flex h-9 items-center gap-2 border-l pl-3 text-sm">
+          <span className="max-w-40 truncate text-muted-foreground" title={user.username}>
+            {user.name || user.username}
+          </span>
+          <Button size="sm" variant="ghost" onClick={signOut} title="ออกจากระบบ">
+            <LogOut className="h-4 w-4" />
+          </Button>
+        </div>
       </div>
 
       {/* Freshness */}
@@ -339,7 +350,7 @@ export default function GpsLostReportPage() {
             {!shown.length && (
               <tr>
                 <td colSpan={7} className="px-3 py-10 text-center text-muted-foreground">
-                  {loading ? "กำลังโหลด…" : report ? "ไม่มีรถในกลุ่มนี้" : "—"}
+                  {loading ? "กำลังโหลด…" : report ? "ไม่มีรถในกลุ่มนี้" : "เลือกวันที่ แล้วกด สร้างรายงาน"}
                 </td>
               </tr>
             )}
@@ -360,6 +371,86 @@ export default function GpsLostReportPage() {
           </div>
         )}
       </div>
+    </div>
+  )
+}
+
+/** Signed in → the report; not signed in → the login card. Checked once on open via /api/auth/me. */
+export default function GpsLostReportPage() {
+  const [user, setUser] = useState<User | null | undefined>(undefined)
+  const [notice, setNotice] = useState<string | null>(null)
+
+  useEffect(() => {
+    fetch("/api/auth/me", { cache: "no-store" })
+      .then(async (res) => (res.ok ? ((await res.json()) as { user: User }).user : null))
+      .catch(() => null)
+      .then(setUser)
+  }, [])
+
+  const onSignedOut = useCallback((why?: string) => {
+    setNotice(why ?? null)
+    setUser(null)
+  }, [])
+
+  if (user === undefined) return <div className="py-24 text-center text-sm text-muted-foreground">กำลังโหลด…</div>
+  if (!user) return <LoginCard notice={notice} onDone={(u) => { setNotice(null); setUser(u) }} />
+  return <ReportView user={user} onSignedOut={onSignedOut} />
+}
+
+function LoginCard({ notice, onDone }: { notice: string | null; onDone: (u: User) => void }) {
+  const [username, setUsername] = useState("")
+  const [password, setPassword] = useState("")
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault()
+    setBusy(true)
+    setError(null)
+    try {
+      const res = await fetch("/api/auth/login", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ username, password }),
+      })
+      const body = await res.json().catch(() => null)
+      if (!res.ok) throw new Error(body?.error?.message ?? "เข้าสู่ระบบไม่สำเร็จ")
+      setPassword("")
+      onDone(body.user as User)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "เข้าสู่ระบบไม่สำเร็จ")
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <div className="mx-auto mt-16 max-w-sm">
+      <form onSubmit={submit} className="space-y-4 rounded-xl border bg-background p-6">
+        <div className="flex items-center gap-3">
+          <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-zinc-100">
+            <Lock className="h-4 w-4 text-zinc-600" />
+          </span>
+          <div>
+            <h1 className="text-lg font-semibold leading-tight">GPS Lost Report</h1>
+            <p className="text-xs text-muted-foreground">เข้าสู่ระบบด้วยบัญชี Mena TMS</p>
+          </div>
+        </div>
+        {(error || notice) && (
+          <div className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800">{error ?? notice}</div>
+        )}
+        <label className="block space-y-1 text-sm">
+          <span className="text-muted-foreground">ชื่อผู้ใช้</span>
+          <Input value={username} onChange={(e) => setUsername(e.target.value)} autoComplete="username" autoFocus required disabled={busy} />
+        </label>
+        <label className="block space-y-1 text-sm">
+          <span className="text-muted-foreground">รหัสผ่าน</span>
+          <Input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" required disabled={busy} />
+        </label>
+        <Button type="submit" className="w-full" disabled={busy || !username || !password}>
+          {busy ? "กำลังเข้าสู่ระบบ…" : "เข้าสู่ระบบ"}
+        </Button>
+      </form>
     </div>
   )
 }
