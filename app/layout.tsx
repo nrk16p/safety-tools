@@ -1,23 +1,17 @@
 import "./globals.css"
-import { SidebarProvider } from "@/components/ui/sidebar"
-import AppSidebar from "@/components/app-sidebar"
+import type { Metadata } from "next"
+import { IBM_Plex_Sans_Thai } from "next/font/google"
+import SessionGate from "@/components/session"
 
-export default function RootLayout({
-  children,
-}: {
-  children: React.ReactNode
-}) {
+const plex = IBM_Plex_Sans_Thai({ subsets: ["thai", "latin"], weight: ["400", "500", "600"], display: "swap" })
+
+export const metadata: Metadata = { title: "Mena Safety" }
+
+export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en">
-      <body>
-        <SidebarProvider>
-          <div className="flex min-h-screen">
-            <AppSidebar />
-            <main className="flex-1 p-6 bg-muted">
-              {children}
-            </main>
-          </div>
-        </SidebarProvider>
+    <html lang="th">
+      <body className={`${plex.className} antialiased`}>
+        <SessionGate>{children}</SessionGate>
       </body>
     </html>
   )
