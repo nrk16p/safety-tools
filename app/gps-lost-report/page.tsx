@@ -2,8 +2,9 @@
 
 /*
  * รายงาน GPS หาย — which Terminus GPS boxes are silent right now, and who to call.
- * Data: mena-backend-services GET /api/v1/safety/gps-lost via /api/gps-lost, with the user's Terminus session
- * (components/session.tsx gates the whole site behind the Terminus login).
+ * Data: mena-backend-services GET /api/v1/safety/gps-lost via /api/gps-lost, with the user's Terminus session.
+ * สร้างรายงาน asks for the Terminus username/password when there is no session yet (TerminusLoginDialog),
+ * then builds the report; the session is kept 12 h, เปลี่ยนบัญชี logs out and asks again.
  * Was a Jenkins job that only produced an Excel file; Jenkins was shut down 22/11/2026.
  * ERP layout: page header (breadcrumb, title, actions) → selection criteria → summary strip (each cell filters)
  * → dense paged grid, no sideways scroll → status bar with data freshness.
@@ -12,7 +13,8 @@
 import { useCallback, useMemo, useState } from "react"
 import { AlertTriangle, ArrowDownUp, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, Download, Phone, Play, Search } from "lucide-react"
 import Link from "next/link"
-import { useSession } from "@/components/session"
+import { type User, useSession } from "@/components/session"
+import TerminusLoginDialog from "@/components/terminus-login"
 
 type Level = "lost" | "ok" | "no_time" | "cancelled" | "moved"
 interface Row {
@@ -78,7 +80,8 @@ const field = "h-8 w-full rounded border border-zinc-300 bg-white px-2 text-[13p
 const btn = "inline-flex h-8 items-center gap-1.5 rounded px-3 text-[13px] font-medium transition disabled:cursor-not-allowed"
 
 export default function GpsLostReportPage() {
-  const { expired, user } = useSession()
+  const { expired, user, signedIn, signOut } = useSession()
+  const [ask, setAsk] = useState<{ notice: string | null } | null>(null)
   const [date, setDate] = useState(todayBkk)
   const [minHours, setMinHours] = useState("2")
   const [report, setReport] = useState<Report | null>(null)
@@ -98,7 +101,11 @@ export default function GpsLostReportPage() {
     try {
       const res = await fetch(`/api/gps-lost?${query}`, { cache: "no-store" })
       const body = await res.json().catch(() => null)
-      if (res.status === 401) return expired(body?.error?.message)
+      if (res.status === 401) {
+        expired()
+        setAsk({ notice: body?.error?.code === "NOT_LOGGED_IN" && user ? "หมดเวลาใช้งาน กรุณาเข้าสู่ระบบ Terminus ใหม่" : null })
+        return
+      }
       if (!res.ok) throw new Error(body?.error?.message ?? body?.message ?? `HTTP ${res.status}`)
       setReport(body as Report)
       setPage(0)
@@ -107,7 +114,19 @@ export default function GpsLostReportPage() {
     } finally {
       setLoading(false)
     }
-  }, [query, expired])
+  }, [query, expired, user])
+
+  /** สร้างรายงาน: ask for Terminus first when we know there is no session. */
+  const create = () => (user === null ? setAsk({ notice: null }) : load())
+  const switchAccount = async () => {
+    await signOut()
+    setAsk({ notice: null })
+  }
+  const loggedIn = (u: User) => {
+    signedIn(u)
+    setAsk(null)
+    load()
+  }
 
   const fleets = useMemo(() => [...new Set((report?.rows ?? []).map((r) => r.fleet).filter((f): f is string => !!f))].sort(), [report])
 
@@ -181,11 +200,21 @@ export default function GpsLostReportPage() {
         </nav>
         <div className="mt-1 flex flex-wrap items-center gap-2">
           <h1 className="mr-auto text-lg font-semibold">รายงาน GPS หาย</h1>
-          <button onClick={load} disabled={loading} className={`${btn} bg-[#2f5bd3] text-white hover:bg-[#264bb0] disabled:bg-zinc-300`}>
+          {user && (
+            <span className="flex items-center gap-1 text-xs text-zinc-500">
+              <span className="max-w-40 truncate" title={user.username}>
+                Terminus: {user.name || user.username}
+              </span>
+              <button onClick={switchAccount} disabled={loading} className="rounded px-1.5 py-0.5 text-[#2f5bd3] hover:bg-[#eef2fd]">
+                เปลี่ยนบัญชี
+              </button>
+            </span>
+          )}
+          <button onClick={create} disabled={loading} className={`${btn} bg-[#2f5bd3] text-white hover:bg-[#264bb0] disabled:bg-zinc-300`}>
             {loading ? <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-white/40 border-t-white" /> : <Play className="h-3.5 w-3.5" fill="currentColor" />}
             {loading ? "กำลังสร้าง…" : "สร้างรายงาน"}
           </button>
-          {report ? (
+          {report && user ? (
             <a href={`/api/gps-lost/xlsx?${query}`} className={`${btn} border border-zinc-300 bg-white text-zinc-800 hover:bg-zinc-50`}>
               <Download className="h-3.5 w-3.5" />
               ส่งออก Excel
@@ -204,7 +233,7 @@ export default function GpsLostReportPage() {
           <div role="alert" className="flex items-center gap-2 rounded border border-red-200 bg-red-50 px-3 py-2 text-[13px] text-red-800">
             <AlertTriangle className="h-4 w-4 shrink-0" />
             <span className="mr-auto">สร้างรายงานไม่ได้: {error}</span>
-            <button onClick={load} className="rounded border border-red-200 bg-white px-2 py-0.5 text-xs hover:bg-red-50">
+            <button onClick={create} className="rounded border border-red-200 bg-white px-2 py-0.5 text-xs hover:bg-red-50">
               ลองใหม่
             </button>
           </div>
@@ -396,7 +425,7 @@ export default function GpsLostReportPage() {
               {!shown.length && !loading && (
                 <tr>
                   <td colSpan={8} className="px-3 py-14 text-center text-[13px] text-zinc-500">
-                    {report ? "ไม่มีรถในกลุ่มนี้" : "ตั้งเงื่อนไข แล้วกด สร้างรายงาน"}
+                    {report ? "ไม่มีรถในกลุ่มนี้" : "ตั้งเงื่อนไข แล้วกด สร้างรายงาน (ใช้บัญชี Terminus)"}
                   </td>
                 </tr>
               )}
@@ -444,8 +473,10 @@ export default function GpsLostReportPage() {
         ) : (
           <span>ยังไม่ได้สร้างรายงาน</span>
         )}
-        <span className="ml-auto">Terminus: {user.username}</span>
+        {user && <span className="ml-auto">Terminus: {user.username}</span>}
       </footer>
+
+      {ask && <TerminusLoginDialog notice={ask.notice} onDone={loggedIn} onClose={() => setAsk(null)} />}
     </div>
   )
 }

@@ -9,13 +9,13 @@ import Link from "next/link"
 import { usePathname } from "next/navigation"
 import { Home, LayoutGrid, LogOut, Menu, ShieldCheck, X } from "lucide-react"
 import { MODULES } from "@/lib/modules"
-import type { User } from "@/components/session"
+import { useSession } from "@/components/session"
 
-export default function AppShell({ user, onSignOut, children }: { user: User; onSignOut: () => void; children: React.ReactNode }) {
+export default function AppShell({ children }: { children: React.ReactNode }) {
   const path = usePathname()
+  const { user, signOut } = useSession()
   const [open, setOpen] = useState(false)
-  const display = user.name || user.username
-  const initial = display.trim().charAt(0).toUpperCase()
+  const display = user ? user.name || user.username : null
 
   const nav = (
     <nav className="flex h-full flex-col gap-4 px-2 py-3 text-[13px]">
@@ -69,16 +69,20 @@ export default function AppShell({ user, onSignOut, children }: { user: User; on
           มีนาทรานสปอร์ต
         </span>
         <div className="ml-auto flex items-center gap-2">
-          <span className="flex h-6 w-6 items-center justify-center rounded-full bg-white/15 text-[11px] font-medium" aria-hidden>
-            {initial}
-          </span>
-          <span className="hidden max-w-48 truncate text-xs sm:block" title={`Terminus: ${user.username}`}>
-            {display}
-          </span>
-          <button onClick={onSignOut} className="ml-1 flex items-center gap-1 rounded px-2 py-1 text-xs text-white/80 hover:bg-white/10 hover:text-white">
-            <LogOut className="h-3.5 w-3.5" />
-            <span className="hidden sm:inline">ออกจากระบบ</span>
-          </button>
+          {display && user && (
+            <>
+              <span className="flex h-6 w-6 items-center justify-center rounded-full bg-white/15 text-[11px] font-medium" aria-hidden>
+                {display.trim().charAt(0).toUpperCase()}
+              </span>
+              <span className="hidden max-w-48 truncate text-xs sm:block" title={`Terminus: ${user.username}`}>
+                {display}
+              </span>
+              <button onClick={signOut} className="ml-1 flex items-center gap-1 rounded px-2 py-1 text-xs text-white/80 hover:bg-white/10 hover:text-white">
+                <LogOut className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">ออกจาก Terminus</span>
+              </button>
+            </>
+          )}
         </div>
       </header>
 

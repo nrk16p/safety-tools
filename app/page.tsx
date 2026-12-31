@@ -2,20 +2,18 @@
 
 /*
  * หน้าหลัก: the module launcher. Each module lists its tasks as tiles; the list lives in lib/modules.ts.
- * Shown after login (components/session.tsx gates the whole site).
+ * Open to everyone; a task that needs Terminus asks for the login itself.
  */
 import Link from "next/link"
 import { ChevronRight } from "lucide-react"
-import { useSession } from "@/components/session"
 import { MODULES } from "@/lib/modules"
 
 export default function Home() {
-  const { user } = useSession()
   return (
     <div>
       <div className="border-b border-zinc-200 bg-white px-5 py-4">
         <div className="text-xs text-zinc-500">หน้าหลัก</div>
-        <h1 className="mt-1 text-lg font-semibold">สวัสดี {user.name || user.username}</h1>
+        <h1 className="mt-1 text-lg font-semibold">Mena Safety</h1>
       </div>
       <div className="space-y-6 p-4 md:p-5">
         {MODULES.map((m) => (
